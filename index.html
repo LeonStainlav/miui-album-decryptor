@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MIUI Private Album Decryptor (.lsa & .lsav)</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #121212;
+            color: #e0e0e0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+        }
+        .container {
+            background-color: #1e1e1e;
+            padding: 30px;
+            border-radius: 12px;
+            box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+            width: 100%;
+            max-width: 500px;
+            text-align: center;
+            border: 1px solid #333;
+        }
+        h2 { color: #ffffff; margin-bottom: 5px; }
+        p.subtitle { color: #888; margin-top: 0; font-size: 14px; margin-bottom: 25px; }
+        
+        .drop-zone {
+            border: 2px dashed #4f46e5;
+            border-radius: 8px;
+            padding: 40px 20px;
+            cursor: pointer;
+            background-color: #1a1a2e;
+            transition: all 0.3s ease;
+        }
+        .drop-zone:hover, .drop-zone.drag-over {
+            background-color: #232343;
+            border-color: #818cf8;
+        }
+        .drop-zone p { margin: 0; font-size: 16px; color: #a5b4fc; }
+        .drop-zone span { display: block; font-size: 12px; color: #6b7280; margin-top: 10px; }
+        
+        #file-input { display: none; }
+        
+        #status-container {
+            margin-top: 20px;
+            text-align: left;
+            max-height: 200px;
+            overflow-y: auto;
+        }
+        .status-item {
+            padding: 8px 12px;
+            border-radius: 6px;
+            margin-bottom: 8px;
+            font-size: 13px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .status-success { background-color: rgba(16, 185, 129, 0.2); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.3); }
+        .status-error { background-color: rgba(239, 68, 68, 0.2); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.3); }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>MIUI Album Decryptor</h2>
+    <p class="subtitle">Offline & Aman (Proses langsung di browser Anda)</p>
+    
+    <div class="drop-zone" id="drop-zone" onclick="document.getElementById('file-input').click()">
+        <p>Tarik & Lepaskan File .lsa / .lsav di sini</p>
+        <span>atau klik untuk memilih file dari komputer</span>
+    </div>
+    <input type="file" id="file-input" multiple accept=".lsa,.lsav">
+    
+    <div id="status-container"></div>
+</div>
+
+<script>
+    // Konfigurasi Kunci & IV (Sama dengan script Python sukses kita)
+    const SECRET_KEY_HEX = '3082046c30820354a003020102020900';
+    const AES_IV = new Uint8Array([17, 19, 33, 35, 49, 51, 65, 67, 81, 83, 97, 102, 103, 104, 113, 114]);
+
+    // Mengubah Hex String menjadi ArrayBuffer
+    function hexToBytes(hex) {
+        let bytes = new Uint8Array(hex.length / 2);
+        for (let i = 0; i < hex.length; i += 2) {
+            bytes[i / 2] = parseInt(hex.substr(i, 2), 16);
+        }
+        return bytes.buffer;
+    }
+
+    const dropZone = document.getElementById('drop-zone');
+    const fileInput = document.getElementById('file-input');
+    const statusContainer = document.getElementById('status-container');
+
+    // Handle Drag & Drop Animation
+    ['dragenter', 'dragover'].forEach(eventName => {
+        dropZone.addEventListener(eventName, (e) => { e.preventDefault(); dropZone.classList.add('drag-over'); }, false);
+    });
+    ['dragleave', 'drop'].forEach(eventName => {
+        dropZone.addEventListener(eventName, (e) => { e.preventDefault(); dropZone.classList.remove('drag-over'); }, false);
+    });
+
+    dropZone.addEventListener('drop', (e) => { handleFiles(e.dataTransfer.files); });
+    fileInput.addEventListener('change', (e) => { handleFiles(e.target.files); });
+
+    function handleFiles(files) {
+        for (let file of files) {
+            processFile(file);
+        }
+    }
+
+    function addStatus(message, isSuccess) {
+        const item = document.createElement('div');
+        item.className = `status-item ${isSuccess ? 'status-success' : 'status-error'}`;
+        item.innerHTML = `<span>${message}</span><span>${isSuccess ? '✔ Sukses' : '❌ Gagal'}</span>`;
+        statusContainer.insertBefore(item, statusContainer.firstChild);
+    }
+
+    async function processFile(file) {
+        const nameLower = file.name.toLowerCase();
+        if (!nameLower.endswith && !nameLower.endsWith('.lsa') && !nameLower.endsWith('.lsav')) {
+            addStatus(`${file.name} (Bukan file .lsa/.lsav)`, false);
+            return;
+        }
+
+        try {
+            // Import Key untuk AES-CTR Web Crypto API
+            const keyBuffer = hexToBytes(SECRET_KEY_HEX);
+            const cryptoKey = await crypto.subtle.importKey(
+                "raw", keyBuffer, { name: "AES-CTR" }, false, ["decrypt"]
+            );
+
+            const fileReader = new FileReader();
+            
+            if (nameLower.endsWith('.lsa')) {
+                // FOTO: Dekripsi TOTAL seluruh isi file
+                fileReader.onload = async function(e) {
+                    try {
+                        const decrypted = await crypto.subtle.decrypt(
+                            { name: "AES-CTR", counter: AES_IV, length: 128 },
+                            cryptoKey, e.target.result
+                        );
+                        saveBlob(decrypted, file.name.replace(/\.lsa$/i, '.jpg'), 'image/jpeg');
+                        addStatus(file.name.replace(/\.lsa$/i, '.jpg'), true);
+                    } catch (err) { addStatus(`Gagal dekripsi foto: ${file.name}`, false); }
+                };
+                fileReader.readAsArrayBuffer(file);
+                
+            } else if (nameLower.endsWith('.lsav')) {
+                // VIDEO: Trik Partial Decryption (Hanya 1024 byte pertama)
+                const HEADER_SIZE = 1024;
+                const headerBlob = file.slice(0, HEADER_SIZE);
+                const restBlob = file.slice(HEADER_SIZE);
+
+                fileReader.onload = async function(e) {
+                    try {
+                        const decryptedHeader = await crypto.subtle.decrypt(
+                            { name: "AES-CTR", counter: AES_IV, length: 128 },
+                            cryptoKey, e.target.result
+                        );
+                        
+                        // Gabungkan kepala yang sudah didekripsi dengan sisa badan video yang asli
+                        const finalBlob = new Blob([decryptedHeader, restBlob], { type: 'video/mp4' });
+                        saveBlob(finalBlob, file.name.replace(/\.lsav$/i, '.mp4'), 'video/mp4', true);
+                        addStatus(file.name.replace(/\.lsav$/i, '.mp4'), true);
+                    } catch (err) { addStatus(`Gagal dekripsi video: ${file.name}`, false); }
+                };
+                fileReader.readAsArrayBuffer(headerBlob);
+            }
+
+        } catch (error) {
+            addStatus(`Sistem Error: ${file.name}`, false);
+        }
+    }
+
+    function saveBlob(data, fileName, mimeType, isBlob = false) {
+        const blob = isBlob ? data : new Blob([data], { type: mimeType });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = "DECRYPTED_" + fileName;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+    }
+</script>
+
+</body>
+</html>
